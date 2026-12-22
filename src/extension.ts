@@ -1,7 +1,5 @@
 import * as vscode from 'vscode';
 import { watch, promises as fs } from 'node:fs';
-import * as path from 'node:path';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { readDesktop, watchDesktop, type DesktopState } from './desktop';
 import { MAX_STRENGTH, style } from './runtime';
@@ -31,6 +29,9 @@ class Companion {
     private pendingMismatch?: string;
     private writing = false;
     private lastInput?: string;
+    private wallpaperNotice?: vscode.StatusBarItem;
+    private lastWallpaper?: string;
+    private wallpaperRevision = 0;
 
     constructor(ctx: vscode.ExtensionContext) {
         this.store = new Store(ctx.globalStorageUri.fsPath);
@@ -43,7 +44,12 @@ class Companion {
             vscode.commands.registerCommand('aurora.open', () => vscode.commands.executeCommand('aurora.appearance.focus')),
             register('start', () => this.sync('start')),
             register('pause', () => this.sync('pause')),
-            register('refresh', async () => { this.lastInput = undefined; this.patchState = undefined; await this.sync(); }),
+            register('refresh', async () => {
+                this.lastInput = undefined;
+                this.lastWallpaper = undefined;
+                this.patchState = undefined;
+                await this.sync();
+            }),
             register('enableWallpaper', () => this.changePatch(true)),
             register('restoreWallpaper', () => this.changePatch(false)),
             register('restore', () => this.restore()),
@@ -172,6 +178,7 @@ class Companion {
                     await this.apply(state, desktop, strength, blur);
                 } else if (operation === 'remove') {
                     await fs.rm(this.store.imageFile, { force: true });
+                    this.notifyWallpaper();
                     if (state.journal.theme && theme?.globalValue === state.journal.theme.applied) {
                         const mode = theme.globalValue === 'Aurora Dark' ? 'dark' : 'light';
                         const delta = { ...state.journal.colors?.['[Aurora ' + (mode === 'dark' ? 'Dark' : 'Light') + ']']?.applied };
@@ -219,6 +226,26 @@ class Companion {
         }
     }
 
+    // The local workbench adapter observes this empty item even with the bar hidden.
+    // Only a window-local counter crosses the UI boundary, never the file path.
+    private notifyWallpaper(key?: string) {
+        if (this.disposed) return;
+        if (key) {
+            if (key === this.lastWallpaper) return;
+            if (!this.wallpaperNotice) {
+                this.wallpaperNotice = vscode.window.createStatusBarItem('wallpaper', vscode.StatusBarAlignment.Right);
+                this.wallpaperNotice.name = 'Aurora · 壁纸';
+                this.wallpaperNotice.show();
+            }
+            const sequence = ++this.wallpaperRevision & 0xffffff;
+            this.wallpaperNotice.color = '#' + sequence.toString(16).padStart(6, '0');
+        } else {
+            this.wallpaperNotice?.dispose();
+            this.wallpaperNotice = undefined;
+        }
+        this.lastWallpaper = key;
+    }
+
     private async apply(state: Preferences, desktop?: DesktopState, strength = 20, blur = 0) {
         const { mode, accent, wallpaper, revision } = desktop ?? {};
         const variant = mode ? style(mode, accent, strength) : undefined;
@@ -230,11 +257,13 @@ class Companion {
                 await atomic(this.store.imageFile, data);
             }
             if (terminal > 0) desired['terminal.background'] = paper + '00';
-            // A theme-scoped color change notifies all windows, including those with
-            // a hidden status bar. No path or wallpaper data enters settings sync.
-            desired[signalKey] = '#' + createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0,6);
+            // Keep this flag stable: changing a color rebuilds the whole VS Code
+            // configuration. Notify this window even if a peer wrote the file.
+            desired[signalKey] = '#000001';
+            this.notifyWallpaper(JSON.stringify(data));
         } else {
             await fs.rm(this.store.imageFile, {force:true});
+            this.notifyWallpaper();
         }
         await this.writeColors(state, mode, desired);
         const before = workbench().inspect<string>('colorTheme')?.globalValue;
@@ -290,6 +319,7 @@ class Companion {
 
     dispose() {
         this.disposed = true;
+        this.wallpaperNotice?.dispose();
         this.desktop?.dispose();
         clearTimeout(this.timer);
     }

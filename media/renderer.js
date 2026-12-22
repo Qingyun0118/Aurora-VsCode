@@ -3,6 +3,7 @@
 (() => {
     'use strict';
     const base = 'qingyun-aurora-vscode-themes-aurora-';
+    const noticeId = 'qingyun.aurora-vscode.wallpaper';
     const sheet = document.createElement('style');
     const layer = document.createElement('canvas');
     const surface = layer.getContext('bitmaprenderer');
@@ -12,6 +13,7 @@
     // One image under all content. Opaque widgets retain their theme colors while
     // chrome, editor and terminal apply single-layer masks with flush seams.
     sheet.textContent = `
+    .monaco-workbench .statusbar-item[id="${noticeId}"] { display: none !important }
     .monaco-workbench.aurora-wallpaper { isolation: isolate; overflow: hidden }
     .aurora-wallpaper > .aurora-desktop-picture {
         position: absolute; inset: 0; pointer-events: none; z-index: -1;
@@ -116,8 +118,12 @@
         background-image: none !important;
     }`;
     const local = file => new URL('vscode-file://vscode-app' + file.split('/').map(encodeURIComponent).join('/'));
-    let board, signal, generation = 0, imageUrl, pending;
+    let board, signal, generation = 0, imageUrl, pending, entry;
+    // Revisit a local picture without asking Electron for another copy of its
+    // encoded bytes. Weak references cannot keep a Blob or a decoded frame alive.
+    const sources = new Map();
     const clear = () => {
+        sources.clear();
         board?.classList.remove('aurora-wallpaper');
         board?.style.removeProperty('--aurora-side');
         board?.style.removeProperty('--aurora-code');
@@ -128,22 +134,48 @@
         imageUrl = undefined;
     };
 
+    // Once the extension has started, observe only our empty item's style and
+    // its parent's direct children (the entry can be recreated on reload).
+    const notices = new MutationObserver(update);
+    function watchNotice(enabled) {
+        if (!enabled) {
+            notices.disconnect();
+            entry = undefined;
+            return '';
+        }
+        if (!entry?.isConnected) {
+            notices.disconnect();
+            entry = document.getElementById(noticeId);
+            if (entry) {
+                notices.observe(entry, { subtree: true, attributeFilter: ['style'] });
+                notices.observe(entry.parentElement, { childList: true });
+            } else {
+                const bar = document.getElementById('workbench.parts.statusbar');
+                if (bar) notices.observe(bar, { childList: true, subtree: true });
+            }
+        }
+        return entry?.querySelector('.statusbar-item-label')?.style.color || '';
+    }
     async function update() {
         const mode = ['light','dark'].find(m => board.classList.contains(base + m + '-json'));
         const value = mode && getComputedStyle(board).getPropertyValue('--vscode-aurora-wallpaperSignal').trim();
-        const next = mode && value ? mode + '/' + value : '';
+        const enabled = value && value !== '#00000000' && value !== 'transparent';
+        if (!enabled && !signal) return;
+        const notice = watchNotice(enabled);
+        const next = enabled ? mode + '/' + value + '/' + notice : '';
         if (next === signal) return;
         signal = next;
         const current = ++generation;
         pending?.abort();
-        if (!next || value === '#00000000' || value === 'transparent') return clear();
+        pending = undefined;
+        if (!next) return clear();
         pending = new AbortController();
         const request = { cache: 'no-store', signal: pending.signal };
         try {
             const config = window.vscode.context.configuration();
             const storage = config.profiles?.profile?.globalStorageHome?.path || config.userDataDir + '/User/globalStorage';
             const file = local(storage + '/qingyun.aurora-vscode/wallpaper.json');
-            file.searchParams.set('rev', value);
+            file.searchParams.set('rev', String(current));
             const response = await fetch(file, request);
             if (!response.ok) throw new Error('Missing local image settings');
             const s = await response.json();
@@ -158,9 +190,18 @@
             if (imageUrl !== url.href) {
                 // Transfer one static frame. Replacing it releases the previous
                 // bitmap without retaining decoded CSS images for every path.
-                const picture = await fetch(url, request);
-                if (!picture.ok) throw new Error('Cannot open wallpaper');
-                const frame = await createImageBitmap(await picture.blob());
+                let source = sources.get(url.href)?.deref();
+                if (!source) {
+                    const picture = await fetch(url, request);
+                    if (!picture.ok) throw new Error('Cannot open wallpaper');
+                    source = await picture.blob();
+                    if (generation !== current) return;
+                }
+                // Bound URL metadata even if the user switches to unrelated files.
+                sources.delete(url.href);
+                if (sources.size >= 12) sources.delete(sources.keys().next().value);
+                sources.set(url.href, new WeakRef(source));
+                const frame = await createImageBitmap(source);
                 try {
                     if (generation !== current) return;
                     if (layer.width !== frame.width) layer.width = frame.width;
@@ -182,6 +223,8 @@
             board.classList.add('aurora-wallpaper');
         } catch {
             if (generation === current) clear();
+        } finally {
+            if (generation === current) pending = undefined;
         }
     }
     function connect() {
@@ -191,6 +234,13 @@
         const themeChanges = new MutationObserver(update);
         themeChanges.observe(board, { attributes: true, attributeFilter: ['class'] });
         themeChanges.observe(document.head, { childList: true, subtree: true, characterData: true });
+        // If VS Code rebuilt the bar or hasn't mounted it yet, recover on focus.
+        window.addEventListener('focus', () => {
+            if (signal && !entry?.isConnected) {
+                signal = undefined;
+                update();
+            }
+        });
         update();
     }
     const start = new MutationObserver(connect);
