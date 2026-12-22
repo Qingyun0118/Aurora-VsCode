@@ -1,0 +1,63 @@
+{
+  "name": "aurora-vscode",
+  "displayName": "Aurora · 桌面联动主题",
+  "publisher": "qingyun",
+  "version": "0.1.3",
+  "icon": "media/icon.png",
+  "description": "Aurora Desktop 的高对比度深浅主题，自动跟随 GNOME 的壁纸与强调色。",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Qingyun0118/Aurora-VsCode.git"
+  },
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Themes", "Other"],
+  "keywords": ["aurora", "GNOME", "wallpaper", "contrast"],
+  "extensionKind": ["ui"],
+  "main": "./out/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": true }
+  },
+  "contributes": {
+    "themes": [
+      {"id": "Aurora Light", "label": "Aurora Light", "uiTheme": "vs", "path": "./themes/aurora-light.json"},
+      {"id": "Aurora Dark", "label": "Aurora Dark", "uiTheme": "vs-dark", "path": "./themes/aurora-dark.json"}
+    ],
+    "colors": [
+      {"id":"aurora.wallpaperSignal","description":"Aurora 本地壁纸版本，用于通知窗口刷新。","defaults":{"light":"#00000000","dark":"#00000000","highContrast":"#00000000","highContrastLight":"#00000000"}}
+    ],
+    "commands": [
+      {"command":"aurora.open","title":"打开外观面板","category":"Aurora"},
+      {"command":"aurora.start","title":"跟随桌面主题","category":"Aurora"},
+      {"command":"aurora.pause","title":"暂停桌面同步","category":"Aurora"},
+      {"command":"aurora.refresh","title":"刷新桌面外观","category":"Aurora","icon":"$(refresh)"},
+      {"command":"aurora.enableWallpaper","title":"启用工作台壁纸…","category":"Aurora"},
+      {"command":"aurora.restoreWallpaper","title":"移除壁纸补丁…","category":"Aurora"},
+      {"command":"aurora.restore","title":"还原原有外观…","category":"Aurora"}
+    ],
+    "viewsContainers": {"activitybar":[{"id":"aurora-appearance","title":"Aurora","icon":"media/aurora.svg"}]},
+    "views":{"aurora-appearance":[{"type":"webview","id":"aurora.appearance","name":"桌面外观"}]},
+    "configuration": {
+      "title":"Aurora",
+      "properties":{
+        "aurora.strength":{"type":"integer","scope":"application","default":20,"minimum":0,"maximum":35,"description":"壁纸透出强度（0–35%）。侧栏、编辑器与终端按比例同步透出壁纸，实际透出受 WCAG 2.2 可读性保护限制。"},
+        "aurora.blur":{"type":"integer","scope":"application","default":0,"minimum":0,"maximum":16,"description":"壁纸模糊半径（像素）。0 保留原图，性能最佳。"}
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "build": "npm run compile && node scripts/themes.cjs",
+    "test": "npm run build && node --test test/*.test.cjs && python3 -B -m unittest discover -s test -p 'test_*.py'",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --no-dependencies --githubBranch main --out dist/"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,15 @@
+**/*
+!LICENSE
+!README.md
+!out/desktop.js
+!out/extension.js
+!out/panel.js
+!out/patch.js
+!out/runtime.js
+!out/settings.js
+!out/storage.js
+!out/runtime.json
+!themes/*.json
+!media/*
+!scripts/wallpaper.py
+!package.json
